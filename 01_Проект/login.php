@@ -16,8 +16,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($pdo === null) {
             $error = 'Ошибка подключения к БД.';
         } else {
-            // В таблице users предполагается поле login (если нет - используйте email)
-            // Если поля login нет, замените на email
             $stmt = $pdo->prepare("SELECT id, full_name, role, password_hash FROM users WHERE login = :login");
             $stmt->execute([':login' => $login]);
             $user = $stmt->fetch();
