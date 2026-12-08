@@ -8,7 +8,7 @@ $searchQuery = trim($_GET['q'] ?? '');
 $isStaff = hasRole('staff');
 
 // НАСТРОЙКИ ПАГИНАЦИИ
-$limit = 5; // Количество записей на одной странице
+$limit = 5; 
 $page = filter_input(INPUT_GET, 'page', FILTER_VALIDATE_INT);
 if (!$page || $page < 1) {
     $page = 1;
@@ -25,13 +25,11 @@ if ($pdo === null) {
     $loadError = true;
 } else {
     try {
-        // Базовый SQL для подсчета общего количества записей
         $countSql = "SELECT COUNT(*) FROM requests r 
                      JOIN users u ON u.id = r.student_id 
                      JOIN certificate_types ct ON ct.id = r.type_id 
                      WHERE 1=1";
 
-        // Базовый SQL для получения самих записей
         $sql = "
             SELECT
                 r.id,
@@ -129,7 +127,6 @@ function getPageUrl($pageNum, $statusFilter, $searchQuery)
     <title><?= $isStaff ? 'Все заявки' : 'Личный кабинет' ?> — Учёт справок</title>
     <link rel="stylesheet" href="style.css">
     <style>
-        /* Стили для карточек личного кабинета */
         .cabinet-grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -194,7 +191,6 @@ function getPageUrl($pageNum, $statusFilter, $searchQuery)
             color: #991b1b;
         }
 
-        /* Стили для пагинации */
         .pagination {
             display: flex;
             gap: 8px;
@@ -283,7 +279,7 @@ function getPageUrl($pageNum, $statusFilter, $searchQuery)
             </section>
         <?php else: ?>
 
-            <!-- ВЫВОД ДЛЯ СТУДЕНТА (КАРТОЧКИ) -->
+            <!-- ВЫВОД ДЛЯ СТУДЕНТА -->
             <?php if (!$isStaff): ?>
                 <div class="cabinet-grid">
                     <?php foreach ($requests as $row):
@@ -305,7 +301,7 @@ function getPageUrl($pageNum, $statusFilter, $searchQuery)
                     <?php endforeach; ?>
                 </div>
 
-                <!-- ВЫВОД ДЛЯ СОТРУДНИКА (ТАБЛИЦА) -->
+                <!-- ВЫВОД ДЛЯ СОТРУДНИКА -->
             <?php else: ?>
                 <div class="table-wrap">
                     <table>
