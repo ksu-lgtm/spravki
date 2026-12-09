@@ -8,7 +8,7 @@ $searchQuery = trim($_GET['q'] ?? '');
 $isStaff = hasRole('staff');
 
 // НАСТРОЙКИ ПАГИНАЦИИ
-$limit = 5; 
+$limit = 6; 
 $page = filter_input(INPUT_GET, 'page', FILTER_VALIDATE_INT);
 if (!$page || $page < 1) {
     $page = 1;
