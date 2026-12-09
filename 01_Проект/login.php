@@ -16,6 +16,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($pdo === null) {
             $error = 'Ошибка подключения к БД.';
         } else {
+            // В таблице users предполагается поле login (если нет - используйте email)
+            // Если поля login нет, замените на email
             $stmt = $pdo->prepare("SELECT id, full_name, role, password_hash FROM users WHERE login = :login");
             $stmt->execute([':login' => $login]);
             $user = $stmt->fetch();
@@ -43,7 +45,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <link rel="stylesheet" href="style.css">
 </head>
 
-<body>
+<body class="login-page">
     <header class="site-header">
         <div class="header-inner">
             <a class="brand" href="index.php">Учёт заявок на справки</a>

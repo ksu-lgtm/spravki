@@ -2,6 +2,7 @@
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/auth.php';
 requireLogin();
+$_SESSION['action_token'] = $_SESSION['action_token'] ?? bin2hex(random_bytes(32));
 
 $id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
 $request = null;
@@ -17,6 +18,7 @@ if ($pdo === null) {
     http_response_code(404);
 } else {
     try {
+        $scope = hasRole('staff') ? '' : ' AND r.student_id = :viewer';
         $stmt = $pdo->prepare("
             SELECT
                 r.id,
@@ -26,15 +28,22 @@ if ($pdo === null) {
                 r.purpose,
                 r.status,
                 r.created_at,
+                r.rejection_reason,
+                assignee.full_name AS assignee_name,
                 u.full_name AS student_name,
                 ct.name AS type_name,
                 ct.processing_days
             FROM requests r
             JOIN users u ON u.id = r.student_id
             JOIN certificate_types ct ON ct.id = r.type_id
-            WHERE r.id = :id
+            LEFT JOIN users assignee ON assignee.id = r.assigned_to
+            WHERE r.id = :id $scope
         ");
-        $stmt->execute([':id' => $id]);
+        $params = [':id' => $id];
+        if (!hasRole('staff')) {
+            $params[':viewer'] = (int) $_SESSION['user_id'];
+        }
+        $stmt->execute($params);
         $request = $stmt->fetch();
 
         if (!$request) {
@@ -46,7 +55,7 @@ if ($pdo === null) {
                 FROM status_log l
                 JOIN users u ON u.id = l.changed_by
                 WHERE l.request_id = :id
-                ORDER BY l.changed_at ASC
+                ORDER BY l.changed_at ASC, l.id ASC
             ");
             $logStmt->execute([':id' => $id]);
             $logs = $logStmt->fetchAll();
@@ -119,31 +128,51 @@ if ($pdo === null) {
 
                     <dt class="detail-label">Цель получения</dt>
                     <dd><?= h($request['purpose']) ?></dd>
+                    <dt class="detail-label">Исполнитель</dt>
+                    <dd><?= h($request['assignee_name'] ?? 'Не указан') ?></dd>
+                    <?php if ($request['status'] === 'Отклонена'): ?>
+                        <dt class="detail-label">Причина отклонения</dt>
+                        <dd><?= h($request['rejection_reason'] ?? 'Не указана') ?></dd>
+                    <?php endif; ?>
                 </dl>
 
                 <div class="actions-row" aria-label="Доступные действия по заявке">
-                    <?php if (hasRole('staff')): ?>
-                        <?php if ($request['status'] === 'Новая'): ?>
-                            <a href="request_status.php?id=<?= (int) $request['id'] ?>&status=В работе" class="btn btn-primary">Взять в работу</a>
-                        <?php elseif ($request['status'] === 'В работе'): ?>
-                            <a href="request_status.php?id=<?= (int) $request['id'] ?>&status=Готова" class="btn btn-primary">Отметить как Готова</a>
-                        <?php elseif ($request['status'] === 'Готова'): ?>
-                            <form method="post" action="request_issue.php" style="display:inline;">
-                                <input type="hidden" name="id" value="<?= (int) $request['id'] ?>">
-                                <button class="btn btn-primary" type="submit">Выдать справку</button>
-                            </form>
-                        <?php endif; ?>
-                    <?php endif; ?>
-
-                    <?php if ($request['status'] === 'Новая' && $request['student_id'] === $_SESSION['user_id']): ?>
-                        <a href="request_edit.php?id=<?= (int) $request['id'] ?>" class="btn">Редактировать</a>
-
-                        <form method="post" action="request_delete.php" style="display:inline;" onsubmit="return confirm('Вы уверены, что хотите удалить заявку?');">
+                    <?php
+                    $staff = hasRole('staff');
+                    $status = $request['status'];
+                    $actions = [];
+                    if ($staff && $status === 'Новая') {
+                        $actions['В работе'] = 'Взять в работу';
+                    }
+                    if ($staff && $status === 'В работе') {
+                        $actions['Готова'] = 'Отметить готовность';
+                    }
+                    if ($staff && in_array($status, ['Новая', 'В работе'], true)) {
+                        $actions['Отклонена'] = 'Отклонить заявку';
+                    }
+                    if (!$staff && $status === 'Новая') {
+                        $actions['Отменена'] = 'Отменить заявку';
+                    }
+                    ?>
+                    <?php foreach ($actions as $next => $label): ?>
+                        <form method="post" action="request_status.php">
+                            <input type="hidden" name="token" value="<?= h($_SESSION['action_token']) ?>">
                             <input type="hidden" name="id" value="<?= (int) $request['id'] ?>">
-                            <button class="btn btn-danger" type="submit">Удалить</button>
+                            <input type="hidden" name="status" value="<?= h($next) ?>">
+                            <?php if ($next === 'Отклонена'): ?>
+                                <label>Причина отклонения <input name="reason" required maxlength="255"></label>
+                            <?php endif; ?>
+                            <button class="btn" type="submit"><?= h($label) ?></button>
                         </form>
-
-                        <a href="request_status.php?id=<?= (int) $request['id'] ?>&status=Отклонена" class="btn btn-outline">Отменить заявку</a>
+                    <?php endforeach; ?>
+                    <?php if ($staff && $status === 'Готова'): ?>
+                        <form method="post" action="request_issue.php">
+                            <input type="hidden" name="id" value="<?= (int) $request['id'] ?>">
+                            <button class="btn btn-primary" type="submit">Выдать справку</button>
+                        </form>
+                    <?php endif; ?>
+                    <?php if (!$staff && $status === 'Новая'): ?>
+                        <a href="request_edit.php?id=<?= (int) $request['id'] ?>" class="btn">Редактировать</a>
                     <?php endif; ?>
                 </div>
 

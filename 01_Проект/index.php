@@ -3,87 +3,68 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/auth.php';
 requireLogin();
 
-$statusFilter = trim($_GET['status'] ?? '');
-$searchQuery = trim($_GET['q'] ?? '');
+$statusFilter = trim(filter_input(INPUT_GET, 'status') ?? '');
+$searchQuery = trim(filter_input(INPUT_GET, 'q') ?? '');
+$typeFilter = filter_input(INPUT_GET, 'type_id', FILTER_VALIDATE_INT) ?: 0;
 $isStaff = hasRole('staff');
-
-// НАСТРОЙКИ ПАГИНАЦИИ
-$limit = 6; 
+$types = [];
+$limit = 10;
 $page = filter_input(INPUT_GET, 'page', FILTER_VALIDATE_INT);
 if (!$page || $page < 1) {
     $page = 1;
 }
-$offset = ($page - 1) * $limit;
+
 
 $requests = [];
 $loadError = false;
 $totalPages = 1;
-$allowedStatuses = ['Новая', 'В работе', 'Готова', 'Выдана', 'Отклонена'];
+$allowedStatuses = ['Новая', 'В работе', 'Готова', 'Выдана', 'Отклонена', 'Отменена'];
 
 $pdo = getPdo();
 if ($pdo === null) {
     $loadError = true;
 } else {
     try {
-        $countSql = "SELECT COUNT(*) FROM requests r 
-                     JOIN users u ON u.id = r.student_id 
-                     JOIN certificate_types ct ON ct.id = r.type_id 
-                     WHERE 1=1";
-
-        $sql = "
-            SELECT
-                r.id,
-                r.created_at,
-                r.copies,
-                r.status,
-                r.purpose,
-                u.full_name AS student_name,
-                ct.name AS type_name,
-                ct.processing_days
-            FROM requests r
-            JOIN users u ON u.id = r.student_id
-            JOIN certificate_types ct ON ct.id = r.type_id
-            WHERE 1=1
-        ";
+        $types = $pdo->query("SELECT id, name FROM certificate_types ORDER BY name")->fetchAll();
+        $from = " FROM requests r
+                  JOIN users u ON u.id = r.student_id
+                  JOIN certificate_types ct ON ct.id = r.type_id";
+        $conditions = [];
         $params = [];
-
-        // Если студент — показываем только его заявки
         if (!$isStaff) {
-            $condition = " AND r.student_id = :current_user_id";
-            $countSql .= $condition;
-            $sql .= $condition;
-            $params[':current_user_id'] = $_SESSION['user_id'];
+            $conditions[] = 'r.student_id = :viewer';
+            $params[':viewer'] = (int) $_SESSION['user_id'];
         }
-
-        // Фильтр по статусу
-        if ($statusFilter !== '' && in_array($statusFilter, $allowedStatuses, true)) {
-            $condition = " AND r.status = :status";
-            $countSql .= $condition;
-            $sql .= $condition;
+        if (in_array($statusFilter, $allowedStatuses, true)) {
+            $conditions[] = 'r.status = :status';
             $params[':status'] = $statusFilter;
         }
-
-        // Поиск
+        if ($typeFilter) {
+            $conditions[] = 'r.type_id = :type';
+            $params[':type'] = $typeFilter;
+        }
         if ($searchQuery !== '') {
-            if ($isStaff) {
-                $condition = " AND (u.full_name LIKE :q OR CAST(r.id AS CHAR) = :exact_id)";
-                $countSql .= $condition;
-                $sql .= $condition;
-                $params[':q'] = '%' . $searchQuery . '%';
-                $params[':exact_id'] = $searchQuery;
-            } else {
-                $condition = " AND r.purpose LIKE :q";
-                $countSql .= $condition;
-                $sql .= $condition;
-                $params[':q'] = '%' . $searchQuery . '%';
+            $search = 'u.full_name LIKE :name OR CAST(r.id AS CHAR) = :number';
+            $params[':name'] = '%' . $searchQuery . '%';
+            $params[':number'] = $searchQuery;
+            if (!$isStaff) {
+                $search .= ' OR r.purpose LIKE :purpose';
+                $params[':purpose'] = '%' . $searchQuery . '%';
             }
+            $conditions[] = '(' . $search . ')';
+        }
+        if ($conditions) {
+            $from .= ' WHERE ' . implode(' AND ', $conditions);
         }
 
-        // Считаем общее количество страниц
-        $countStmt = $pdo->prepare($countSql);
+        $countStmt = $pdo->prepare('SELECT COUNT(*)' . $from);
         $countStmt->execute($params);
         $totalItems = $countStmt->fetchColumn();
-        $totalPages = ceil($totalItems / $limit);
+        $totalPages = max(1, (int) ceil($totalItems / $limit));
+        $page = min($page, $totalPages);
+        $offset = ($page - 1) * $limit;
+        $sql = 'SELECT r.id, r.created_at, r.copies, r.status, r.purpose,
+                       u.full_name AS student_name, ct.name AS type_name' . $from;
 
         // Добавляем LIMIT и OFFSET для пагинации (используем привязку INT)
         $sql .= " ORDER BY r.id DESC LIMIT :limit OFFSET :offset";
@@ -105,13 +86,15 @@ if ($pdo === null) {
 }
 
 // Функция для генерации ссылок пагинации с сохранением фильтров
-function getPageUrl($pageNum, $statusFilter, $searchQuery)
+function getPageUrl($pageNum, $statusFilter, $searchQuery, $typeFilter)
 {
     $params = ['page' => $pageNum];
     if ($statusFilter !== '')
         $params['status'] = $statusFilter;
     if ($searchQuery !== '')
         $params['q'] = $searchQuery;
+    if ($typeFilter)
+        $params['type_id'] = $typeFilter;
     return 'index.php?' . http_build_query($params);
 }
 ?>
@@ -127,6 +110,7 @@ function getPageUrl($pageNum, $statusFilter, $searchQuery)
     <title><?= $isStaff ? 'Все заявки' : 'Личный кабинет' ?> — Учёт справок</title>
     <link rel="stylesheet" href="style.css">
     <style>
+        /* Стили для карточек личного кабинета */
         .cabinet-grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -191,6 +175,7 @@ function getPageUrl($pageNum, $statusFilter, $searchQuery)
             color: #991b1b;
         }
 
+        /* Стили для пагинации */
         .pagination {
             display: flex;
             gap: 8px;
@@ -246,7 +231,7 @@ function getPageUrl($pageNum, $statusFilter, $searchQuery)
                 </div>
             <?php else: ?>
                 <div class="field">
-                    <label for="q">Поиск по цели получения</label>
+                    <label for="q">Поиск по номеру, ФИО или цели получения</label>
                     <input id="q" name="q" type="search" value="<?= h($searchQuery) ?>" placeholder="Например: банк">
                 </div>
             <?php endif; ?>
@@ -262,6 +247,17 @@ function getPageUrl($pageNum, $statusFilter, $searchQuery)
                     <?php endforeach; ?>
                 </select>
             </div>
+            <div class="field">
+                <label for="type_id">Вид справки</label>
+                <select id="type_id" name="type_id">
+                    <option value="">Все виды</option>
+                    <?php foreach ($types as $type): ?>
+                        <option value="<?= (int) $type['id'] ?>" <?= (int) $type['id'] === $typeFilter ? 'selected' : '' ?>>
+                            <?= h($type['name']) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
             <button class="btn btn-primary" type="submit">Найти</button>
             <a class="btn btn-outline" href="index.php">Сброс</a>
         </form>
@@ -273,13 +269,16 @@ function getPageUrl($pageNum, $statusFilter, $searchQuery)
             </section>
         <?php elseif (count($requests) === 0): ?>
             <section class="state-box" aria-live="polite">
-                <h2><?= $isStaff ? 'Заявок не найдено' : 'У вас пока нет заявок' ?></h2>
-                <p><?= $isStaff ? 'По заданным условиям фильтра записи отсутствуют.' : 'Вы можете заказать новую справку, нажав на кнопку выше.' ?>
-                </p>
+                <h2>Заявок не найдено</h2>
+                <?php if ($statusFilter !== '' || $typeFilter || $searchQuery !== ''): ?>
+                    <p>Попробуйте изменить условия поиска или сбросить фильтры.</p>
+                <?php elseif (!$isStaff): ?>
+                    <p>Вы можете заказать справку кнопкой выше.</p>
+                <?php endif; ?>
             </section>
         <?php else: ?>
 
-            <!-- ВЫВОД ДЛЯ СТУДЕНТА -->
+            <!-- ВЫВОД ДЛЯ СТУДЕНТА (КАРТОЧКИ) -->
             <?php if (!$isStaff): ?>
                 <div class="cabinet-grid">
                     <?php foreach ($requests as $row):
@@ -301,7 +300,7 @@ function getPageUrl($pageNum, $statusFilter, $searchQuery)
                     <?php endforeach; ?>
                 </div>
 
-                <!-- ВЫВОД ДЛЯ СОТРУДНИКА -->
+                <!-- ВЫВОД ДЛЯ СОТРУДНИКА (ТАБЛИЦА) -->
             <?php else: ?>
                 <div class="table-wrap">
                     <table>
@@ -337,18 +336,18 @@ function getPageUrl($pageNum, $statusFilter, $searchQuery)
             <?php if ($totalPages > 1): ?>
                 <div class="pagination">
                     <?php if ($page > 1): ?>
-                        <a href="<?= getPageUrl($page - 1, $statusFilter, $searchQuery) ?>" class="btn btn-outline">&larr; Назад</a>
+                        <a href="<?= getPageUrl($page - 1, $statusFilter, $searchQuery, $typeFilter) ?>" class="btn btn-outline">&larr; Назад</a>
                     <?php endif; ?>
 
                     <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-                        <a href="<?= getPageUrl($i, $statusFilter, $searchQuery) ?>"
+                        <a href="<?= getPageUrl($i, $statusFilter, $searchQuery, $typeFilter) ?>"
                             class="btn <?= $i === $page ? 'btn-active' : 'btn-outline' ?>">
                             <?= $i ?>
                         </a>
                     <?php endfor; ?>
 
                     <?php if ($page < $totalPages): ?>
-                        <a href="<?= getPageUrl($page + 1, $statusFilter, $searchQuery) ?>" class="btn btn-outline">Вперед
+                        <a href="<?= getPageUrl($page + 1, $statusFilter, $searchQuery, $typeFilter) ?>" class="btn btn-outline">Вперед
                             &rarr;</a>
                     <?php endif; ?>
                 </div>
